@@ -172,8 +172,8 @@ async function homeView(){
   else{const eff=j.b?Math.max(1,Math.min(p.durasi_menit,Math.floor((j.b-Date.now())/60000))):p.durasi_menit;
    st='<span class="badge r">Belum dikerjakan</span>';btn=`<button onclick="if(confirm('Waktu ${eff} menit akan langsung berjalan${j.b&&eff<p.durasi_menit?' (dibatasi batas akhir sesi)':''}. Mulai sekarang?'))openExam('${p.id}')">Mulai Ujian</button>`}
   return`<div class="pk"><div><b>${esc(p.nama)}</b><br><small>${esc(p.sesi||'')}${p.sesi?' · ':''}${p.durasi_menit} menit<br>Jadwal: ${esc(j.txt)}</small> ${st}</div>${btn}</div>`};
- const grp=k=>(pk||[]).filter(p=>(p.kategori||'profiling')===k),card=(t,sb2,L)=>L.length?`<div class="card" style="margin-bottom:16px"><h3>${t}</h3>${sb2?`<div class="pad" style="padding-bottom:0"><small>${sb2}</small></div>`:''}${L.map(rowOf).join('')}</div>`:'';
- const rows=card('Paket Profiling','',grp('profiling'))+['ukkj1','ukkj2','ukkj3'].map(k=>card('UKKJ — '+KATS[k].t,'Kenaikan Golongan / Pangkat: '+KATS[k].s,grp(k))).join('');
+ const grp=k=>(pk||[]).filter(p=>(p.kategori||'profiling')===k),sec=(t,sb2,L)=>L.length?`<div class="pad" style="padding-bottom:0"><b style="color:var(--nv)">${t}</b>${sb2?`<br><small>${sb2}</small>`:''}</div>${L.map(rowOf).join('')}`:'';
+ const inner=sec('Paket Profiling','',grp('profiling'))+['ukkj1','ukkj2','ukkj3'].map(k=>sec('UKKJ — '+KATS[k].t,'Kenaikan Golongan / Pangkat: '+KATS[k].s,grp(k))).join(''),rows=inner?`<div class="card"><h3>Paket Ujian Tersedia</h3>${inner}</div>`:'';
  clearTimeout(window._hv);const nx=(pk||[]).flatMap(p=>[p.sesi_mulai,p.sesi_selesai]).map(x=>x?new Date(x).getTime()-Date.now():0).filter(x=>x>0);
  if(nx.length)window._hv=setTimeout(()=>{if($('#hv'))homeView()},Math.min(Math.min(...nx)+800,2147000000));
  R.innerHTML=hdr()+`<div class="wrap" id="hv"><h2 style="color:var(--nv)">Halo, ${esc(P.nama)}</h2>${rows||'<div class="card"><h3>Paket Ujian Tersedia</h3><div class="pad">Belum ada paket ujian yang dibuka oleh admin.</div></div>'}</div>`}
@@ -397,6 +397,10 @@ function docxToQuestions(B){
   let m=t.match(/^Subtes\s*\d+\s*[:：]\s*(.+)$/i);
   if(m){flush();kasus=null;sub=m[1].replace(/\s*\(\s*\d+\s*soal[^)]*\)\s*$/i,'').trim();continue}
   if(/^Kasus\s*\d+\s*[:：]/i.test(t)){flush();kasus={title:t,text:'',wait:true};continue}
+  m=t.match(/^Soal\s*(?:No\.?\s*)?(\d{1,4})\s*(?:[:.]\s*([\s\S]*))?$/i);
+  if(m){flush();cur={no:+m[1],grup,sub,t:(m[2]||'').trim(),opsi:{},imgs:[...b.imgs],kunci:null,poin:null,pemb:'',done:false};continue}
+  if(cur&&cur.done&&/^Pembahasan\s*[:：]/i.test(t)){cur.pemb=(cur.pemb?cur.pemb+'\n':'')+t.replace(/^Pembahasan\s*[:：]\s*/i,'').trim();cur.inP=true;continue}
+  if(cur&&cur.done&&cur.inP&&!/^(BAGIAN|Subtes|PART)\b/i.test(t)){cur.pemb+='\n'+t;continue}
   m=t.match(/^Jawaban(?:\s+Terbaik)?\s*[:：]\s*([A-G])\b\s*[—–-]*\s*([\s\S]*)$/i);
   if(m&&cur&&!cur.done){cur.kunci=m[1].toUpperCase();let r=m[2];
    const pm=r.match(/^Poin\s*[:：]\s*([^—–]+?)\s*(?:[—–]\s*([\s\S]*))?$/i);
@@ -405,9 +409,9 @@ function docxToQuestions(B){
   m=t.match(/^(\d{1,4})\.\s+([\s\S]+)$/);
   if(m&&(!cur||cur.done||(+m[1]===cur.no+1&&Object.keys(cur.opsi).length))){flush();cur={no:+m[1],grup,sub,t:m[2],opsi:{},imgs:[...b.imgs],kunci:null,poin:null,pemb:'',done:false};continue}
   if(cur&&!cur.done&&/^[A-G]\.\s/.test(t)){let last=null;
-   for(const pt of t.split(/\s+\|\s+(?=[A-G]\.\s)/)){const mm=pt.match(/^([A-G])\.\s*([\s\S]*)$/);if(mm){last=mm[1];cur.opsi[last]=mm[2].trim()}}
+   for(const pt of t.split(/(?:\s+\|\s+|\s*\n\s*)(?=[A-G]\.\s)/)){const mm=pt.match(/^([A-G])\.\s*([\s\S]*)$/);if(mm){last=mm[1];cur.opsi[last]=mm[2].trim()}}
    if(last&&b.imgs.length)cur.opsi[last]+=b.imgs.map(u=>'\n[[img:'+u+']]').join('');continue}
-  if(cur&&!cur.done){cur.t+='\n'+t;if(b.imgs.length)cur.imgs.push(...b.imgs)}
+  if(cur&&!cur.done){cur.t+=(cur.t?'\n':'')+t;if(b.imgs.length)cur.imgs.push(...b.imgs)}
  }
  flush();
  if(!out.length)throw'Tidak ada soal yang dikenali di file Word. Pastikan soal berformat "1. teks soal", opsi "A. teks", dan baris "Jawaban: B — Pembahasan: ...".';
