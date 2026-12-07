@@ -243,8 +243,8 @@ async function showHasil(id){const{data:a}=await sb.from('attempts').select('*,p
 /* ================= PANEL ADMIN ================= */
 let AT='paket',IMP=null;
 function adminView(t){if(t)AT=t;clearInterval(window._lv);
- R.innerHTML=hdr('Panel Admin')+`<div class="wrap"><div class="tabs">${[['paket','📦 Paket Soal Profiling'],['ukkj','🎓 Paket Soal UKKJ'],['hasil','📊 Hasil & Progres Peserta'],['peserta','👥 Peserta']].map(([k,v])=>`<button class="${AT===k?'on':''}" onclick="adminView('${k}')">${v}</button>`).join('')}</div><div id="ab">Memuat…</div></div>`;
- ({paket:()=>tabPaket('profiling'),ukkj:()=>tabPaket(UK),hasil:tabHasil,peserta:tabPeserta})[AT]();pendingBadge()}
+ R.innerHTML=hdr('Panel Admin')+`<div class="wrap"><div class="tabs">${[['paket','📦 Paket Soal Profiling'],['ukkj','🎓 Paket Soal UKKJ'],['live','🔴 Live Score'],['hasil','📊 Hasil & Progres Peserta'],['peserta','👥 Peserta']].map(([k,v])=>`<button class="${AT===k?'on':''}" onclick="adminView('${k}')">${v}</button>`).join('')}</div><div id="ab">Memuat…</div></div>`;
+ ({paket:()=>tabPaket('profiling'),ukkj:()=>tabPaket(UK),live:tabLive,hasil:tabHasil,peserta:tabPeserta})[AT]();pendingBadge()}
 const siteUrl=()=>location.href.split('#')[0].split('?')[0].replace(/index\.html$/,'');
 let KAT='profiling',UK='ukkj1';
 const KATS={profiling:{t:'Profiling',s:''},
@@ -454,6 +454,33 @@ function liveCalc(a){const qs=LQ[a.package_id]||[],ans=a.answers||{};let dj=0,sk
   if(v==null||v==='')continue;dj++;if(!k)continue;if(pm)sk+=+(k.poin[v]||0);else if(k.kunci&&v===k.kunci)sk++}
  return{dj,tot:qs.length,sk,mk}}
 function sisaTxt(a){const ms=new Date(a.ends_at)-Date.now();if(!a.ends_at)return'-';if(ms<=0)return'<span class="badge r">Waktu habis</span>';const m=Math.floor(ms/60000),d=Math.floor(ms%60000/1000);return m+':'+String(d).padStart(2,'0')}
+/* ---- LIVE SCORE per paket yang sedang berjalan ---- */
+async function loadKeys(){const[{data:qs},{data:ks}]=await Promise.all([sb.from('questions').select('id,package_id,tipe'),sb.from('question_keys').select('question_id,kunci,poin')]);
+ LQ={};(qs||[]).forEach(q=>(LQ[q.package_id]=LQ[q.package_id]||[]).push(q));LK={};(ks||[]).forEach(k=>LK[k.question_id]=k);return!!(ks||[]).length}
+let LV_ALL=false,LV_NOKEY=false;
+async function tabLive(){
+ $('#ab').innerHTML='<div class="card"><div class="pad">Memuat…</div></div>';
+ LV_NOKEY=!(await loadKeys());await liveScoreLoad();
+ clearInterval(window._lv);window._lv=setInterval(()=>{if(!$('#lvs')||AT!=='live'){clearInterval(window._lv);return}liveScoreLoad()},5000)}
+async function liveScoreLoad(){
+ const{data}=await sb.from('attempts').select('*,profiles(nama,email),packages(nama,sesi,durasi_menit)').order('started_at',{ascending:false});if(!$('#ab'))return;window._AT=data||[];liveScoreRender()}
+function liveScoreRender(){
+ const all=window._AT||[],by=new Map();
+ all.forEach(a=>{if(!by.has(a.package_id))by.set(a.package_id,{nama:a.packages?.nama,sesi:a.packages?.sesi,dur:a.packages?.durasi_menit,L:[]});by.get(a.package_id).L.push(a)});
+ let cards=[...by.entries()].map(([id,g])=>{const run=g.L.filter(a=>!a.finished_at).length;return{id,g,run}}).filter(c=>LV_ALL||c.run>0).sort((a,b)=>b.run-a.run);
+ const html=cards.map(({g,run})=>{
+  const rk=g.L.map(a=>{const fin=!!a.finished_at,t=a.hasil?.total,c=liveCalc(a),sk=fin&&t?t.skor:c.sk,mk=fin&&t?t.maks:c.mk,dj=fin&&t?(t.dijawab??c.dj):c.dj;return{a,fin,sk,mk,dj,tot:c.tot,p:pct(sk,mk)}}).sort((x,y)=>y.p-x.p||y.dj-x.dj);
+  const medal=i=>['🥇','🥈','🥉'][i]||(i+1);
+  return`<div class="card" style="margin-bottom:16px"><h3>${esc(g.nama)}${g.sesi?' · '+esc(g.sesi):''} <span class="badge g" style="margin-left:8px">${run} berjalan</span> <span class="badge">${g.L.length-run} selesai</span></h3>
+  <div class="tw"><table><tr><th>#</th><th>Nama</th><th>Status</th><th>Dijawab</th><th>Skor Live</th><th>Sisa Waktu</th></tr>
+  ${rk.map((r,i)=>`<tr><td>${medal(i)}</td><td>${esc(r.a.profiles?.nama)}<br><small>${esc(r.a.profiles?.email)}</small></td><td>${r.fin?'<span class="badge g">Selesai</span>':'<span class="badge">Berjalan</span>'}</td>
+   <td><div>${r.dj}/${r.tot}</div><div class="bar" style="min-width:90px"><i style="width:${pct(r.dj,r.tot)}%"></i></div></td>
+   <td><b style="font-size:18px">${r.p}%</b><br><small>${+r.sk.toFixed(1)}/${r.mk}${r.fin?'':' sementara'}</small></td><td>${r.fin?'-':sisaTxt(r.a)}</td></tr>`).join('')}</table></div></div>`}).join('');
+ $('#ab').innerHTML=`<div id="lvs"><div class="card" style="margin-bottom:16px"><h3><span style="color:#ff5252">●</span> Live Score — Paket Soal Berjalan</h3><div class="pad row"><label style="margin:0"><input type="checkbox" ${LV_ALL?'checked':''} onchange="LV_ALL=this.checked;liveScoreRender()"> Tampilkan juga paket yang sudah selesai semua</label>
+  <small>Diperbarui otomatis tiap 5 detik · terakhir ${new Date().toLocaleTimeString('id-ID')}</small></div>
+  ${LV_NOKEY?'<div class="pad"><div class="err">Kunci jawaban tidak terbaca, skor akan 0%. Jalankan migrasi_edit_kunci.sql di Supabase.</div></div>':''}</div>
+  ${html||'<div class="card"><div class="pad">Tidak ada paket yang sedang dikerjakan peserta saat ini.</div></div>'}</div>`}
+
 async function tabHasil(){
  $('#ab').innerHTML='<div class="card"><div class="pad">Memuat…</div></div>';
  const[{data:qs},{data:ks}]=await Promise.all([sb.from('questions').select('id,package_id,tipe'),sb.from('question_keys').select('question_id,kunci,poin')]);
@@ -474,7 +501,7 @@ function liveRender(){
   <select style="max-width:230px" onchange="LF.pk=this.value;liveRender()"><option value="">Semua paket</option>${pks.map(([i,n])=>`<option value="${i}" ${LF.pk===i?'selected':''}>${esc(n)}</option>`).join('')}</select>
   <select style="max-width:160px" onchange="LF.st=this.value;liveRender()"><option value="">Semua status</option><option value="run" ${LF.st==='run'?'selected':''}>Berjalan</option><option value="fin" ${LF.st==='fin'?'selected':''}>Selesai</option></select>
   <small><span style="color:#e53935">●</span> <b>LIVE</b> · ${run} sedang mengerjakan · ${all.length} sesi · diperbarui ${new Date().toLocaleTimeString('id-ID')}</small></div>
-  <div class="tw"><table><tr><th>Nama</th><th>Email</th><th>Paket</th><th>Status</th><th>Dijawab</th><th>Skor</th><th>Sisa Waktu</th><th>Selesai</th><th></th></tr>${tr}</table></div></div>`}
+  <div class="tw"><table><tr><th>Nama</th><th>Email</th><th>Paket</th><th>Status</th><th>Dijawab (Live)</th><th>Skor Live</th><th>Sisa Waktu</th><th>Selesai</th><th></th></tr>${tr}</table></div></div>`}
 function adminHasil(id){const a=_AT.find(x=>x.id===id);const d=document.createElement('div');d.className='modal';d.onclick=e=>{if(e.target===d)d.remove()};
  d.innerHTML=`<div><div class="row" style="justify-content:space-between"><h3 style="margin:0;color:var(--nv)">${esc(a.profiles?.nama)} — ${esc(a.packages?.nama)}</h3><button class="s" onclick="this.closest('.modal').remove()">Tutup</button></div><br>${hasilHtml(a.hasil)}</div>`;document.body.appendChild(d)}
 async function resetAt(id){if(!confirm('Reset sesi ini? Peserta dapat mengerjakan ulang dari awal.'))return;await sb.from('attempts').delete().eq('id',id);liveLoad()}
@@ -488,6 +515,6 @@ async function tabPeserta(){const{data}=await sb.from('profiles').select('*').or
  $('#ab').innerHTML=`<div class="card"><h3>Peserta Terdaftar (${L.length})</h3><div class="pad row"><small>${np} menunggu persetujuan</small>${np?'<button class="sm" onclick="approveAll()">Setujui Semua yang Menunggu</button>':''}</div><div class="tw"><table><tr><th>Nama</th><th>Email</th><th>Peran</th><th>Status</th><th>Terdaftar</th><th></th></tr>${L.map(p=>`<tr><td>${esc(p.nama)}</td><td>${esc(p.email)}</td><td>${esc(p.role)}</td><td>${bd(p.status)}</td><td>${fdate(p.created_at)}</td><td><div class="row">${bt(p)}</div></td></tr>`).join('')}</table></div></div>`}
 async function setStatus(id,v){const{error}=await sb.from('profiles').update({status:v}).eq('id',id);if(error)return toast(error.message);tabPeserta();pendingBadge()}
 async function approveAll(){if(!confirm('Setujui semua peserta yang sedang menunggu?'))return;const{error}=await sb.from('profiles').update({status:'approved'}).eq('status','pending');if(error)return toast(error.message);tabPeserta();pendingBadge()}
-async function pendingBadge(){const{count}=await sb.from('profiles').select('id',{count:'exact',head:true}).eq('status','pending');const b=document.querySelector('.tabs button:nth-child(3)');if(b&&AT!==undefined)b.textContent='👥 Peserta'+(count?` (${count} baru)`:'')}
+async function pendingBadge(){const{count}=await sb.from('profiles').select('id',{count:'exact',head:true}).eq('status','pending');const b=document.querySelector('.tabs button:last-child');if(b&&AT!==undefined)b.textContent='👥 Peserta'+(count?` (${count} baru)`:'')}
 init();
 </script></body></html>
