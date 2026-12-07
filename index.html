@@ -275,9 +275,38 @@ async function delPk(id){if(!confirm('Hapus paket beserta semua soal dan hasil p
 function sharePk(){const u=siteUrl(),m=`Silakan daftar dan kerjakan ujian online di: ${u}`;
  const d=document.createElement('div');d.className='modal';d.onclick=e=>{if(e.target===d)d.remove()};
  d.innerHTML=`<div style="max-width:520px;align-self:center"><h3 style="margin-top:0;color:var(--nv)">Bagikan ke Peserta</h3><p>Peserta membuka link ini, memilih <b>Daftar Peserta Baru</b>, lalu mengerjakan paket yang dibuka.</p><input readonly value="${esc(u)}" onclick="this.select()"><div class="row" style="margin-top:12px"><button onclick="navigator.clipboard.writeText('${esc(u)}');toast('Link disalin')">Salin Link</button><a href="https://wa.me/?text=${encodeURIComponent(m)}" target="_blank"><button class="s">Kirim via WhatsApp</button></a><button class="s" onclick="this.closest('.modal').remove()">Tutup</button></div></div>`;document.body.appendChild(d)}
-async function previewPk(id){const{data:qs}=await sb.from('questions').select('*').eq('package_id',id).order('no').limit(60);
- const d=document.createElement('div');d.className='modal';d.onclick=e=>{if(e.target===d)d.remove()};
- d.innerHTML=`<div><div class="row" style="justify-content:space-between"><h3 style="margin:0;color:var(--nv)">Pratinjau soal (maks. 60 pertama)</h3><button class="s" onclick="this.closest('.modal').remove()">Tutup</button></div>${(qs||[]).map(q=>`<div class="card" style="margin-top:12px"><h3>No. ${q.no} · ${esc(q.sub||q.grup||'')} · ${q.tipe}</h3><div class="pad"><div class="qt">${stem(q.teks)}</div><div class="ol ${q.tipe==='skala'?'sk':optGrid(q)?'og':''}" style="margin-top:10px">${Object.keys(q.opsi).sort().map(c=>`<div class="op"><i>${c}</i><span>${rich(q.opsi[c])}</span></div>`).join('')}</div></div></div>`).join('')}</div>`;document.body.appendChild(d)}
+async function previewPk(id){
+ const{data:qs,error}=await sb.from('questions').select('*').eq('package_id',id).order('no');if(error)return toast(error.message);
+ const ids=(qs||[]).map(q=>q.id),keys={},ch=[];let noKey=false;
+ for(let i=0;i<ids.length;i+=40)ch.push(ids.slice(i,i+40));
+ (await Promise.all(ch.map(c=>sb.from('question_keys').select('*').in('question_id',c)))).forEach(r=>{if(r.error)noKey=true;(r.data||[]).forEach(k=>keys[k.question_id]=k)});
+ if(ids.length&&!Object.keys(keys).length)noKey=true;
+ window._PV={qs:qs||[],keys,page:0,size:20,noKey};
+ const d=document.createElement('div');d.className='modal';d.id='pvm';d.onclick=e=>{if(e.target===d)d.remove()};document.body.appendChild(d);pvRender()}
+function pvCard(q){const V=window._PV,k=V.keys[q.id]||{},pg=q.tipe==='pilgan',L=Object.keys(q.opsi).sort();
+ const ctrl=pg?`<label style="margin:0">Kunci jawaban benar:</label><select id="kk_${q.id}" style="max-width:110px" onchange="pvSave('${q.id}')">${L.map(c=>`<option ${c===k.kunci?'selected':''}>${c}</option>`).join('')}</select>`
+  :q.tipe==='sjt'?`<label style="margin:0">Poin (mis. A:4;B:3;C:1;D:2):</label><input id="kp_${q.id}" style="max-width:260px" value="${esc(Object.entries(k.poin||{}).map(([a,b])=>a+':'+b).join(';'))}" onchange="pvSave('${q.id}')">`
+  :'<small>Soal skala: poin tetap (tidak ada kunci)</small>';
+ return`<div class="card" style="margin-top:12px"><h3>No. ${q.no} · ${esc(q.sub||q.grup||'')} · ${q.tipe}</h3><div class="pad"><div class="qt">${stem(q.teks)}</div>
+ <div class="ol ${q.tipe==='skala'?'sk':optGrid(q)?'og':''}" id="op_${q.id}" style="margin-top:10px">${L.map(c=>`<div class="op${pg&&c===k.kunci?' ok':''}" data-c="${c}"><i>${c}</i><span>${rich(q.opsi[c])}</span></div>`).join('')}</div>
+ <div class="row" style="margin-top:12px;align-items:center">${ctrl}<small id="ks_${q.id}"></small></div></div></div>`}
+function pvRender(){const V=window._PV,d=$('#pvm');if(!d)return;const n=Math.max(1,Math.ceil(V.qs.length/V.size)),sl=V.qs.slice(V.page*V.size,V.page*V.size+V.size);
+ d.innerHTML=`<div><div class="row" style="justify-content:space-between"><h3 style="margin:0;color:var(--nv)">Pratinjau &amp; Kunci Jawaban (${V.qs.length} soal)</h3><button class="s" onclick="$('#pvm').remove()">Tutup</button></div>
+ ${V.noKey?'<div class="err">Kunci jawaban tidak dapat dibaca/diubah. Jalankan migrasi_edit_kunci.sql di Supabase.</div>':''}
+ <div class="row" style="margin-top:10px;align-items:center"><button class="sm s" onclick="pvGo(${V.page-1})" ${V.page?'':'disabled'}>◀ Sebelumnya</button><small>Halaman ${V.page+1} / ${n}</small><button class="sm s" onclick="pvGo(${V.page+1})" ${V.page<n-1?'':'disabled'}>Berikutnya ▶</button><input id="pvj" type="number" min="1" placeholder="Lompat ke No. soal" style="max-width:170px" onkeydown="if(event.key==='Enter')pvJump()"><button class="sm" onclick="pvJump()">Pergi</button></div>
+ ${sl.map(pvCard).join('')}</div>`;d.scrollTop=0}
+function pvGo(p){const V=window._PV;V.page=Math.max(0,Math.min(p,Math.ceil(V.qs.length/V.size)-1));pvRender()}
+function pvJump(){const V=window._PV,no=+$('#pvj').value,ix=V.qs.findIndex(q=>q.no===no);if(ix<0)return toast('Nomor soal tidak ditemukan.');pvGo(Math.floor(ix/V.size))}
+async function pvSave(id){const V=window._PV,q=V.qs.find(x=>x.id===id),k=V.keys[id]||(V.keys[id]={}),st=document.getElementById('ks_'+id),pg=q.tipe==='pilgan';let upd;
+ const fail=m=>{st.style.color='var(--rd)';st.textContent=m;if(pg)document.getElementById('kk_'+id).value=k.kunci||'';else document.getElementById('kp_'+id).value=Object.entries(k.poin||{}).map(([a,b])=>a+':'+b).join(';')};
+ if(pg)upd={kunci:document.getElementById('kk_'+id).value};
+ else{const p={};document.getElementById('kp_'+id).value.split(';').forEach(x=>{const[a,b]=x.split(':');if(a&&b!==undefined&&b.trim()!==''&&!isNaN(+b))p[a.trim().toUpperCase()]=+b});
+  if(Object.keys(p).length<2||Object.keys(p).some(c=>!q.opsi[c]))return fail('Format poin salah. Contoh: A:4;B:3;C:1;D:2');upd={poin:p}}
+ st.style.color='var(--mu)';st.textContent='Menyimpan…';
+ const{data,error}=await sb.from('question_keys').update(upd).eq('question_id',id).select();
+ if(error||!(data&&data.length))return fail('Gagal: '+(error?error.message:'tidak ada izin mengubah. Jalankan migrasi_edit_kunci.sql'));
+ Object.assign(k,upd);st.style.color='var(--ok)';st.textContent='✔ Tersimpan';
+ if(pg)document.querySelectorAll('#op_'+id+' .op').forEach(e=>e.classList.toggle('ok',e.dataset.c===upd.kunci))}
 
 /* ---- parsing file soal ---- */
 function parseCSV(t){const r=[];let row=[],c='',q=false;for(let i=0;i<t.length;i++){const ch=t[i];if(q){if(ch=='"'){if(t[i+1]=='"'){c+='"';i++}else q=false}else c+=ch}else if(ch=='"')q=true;else if(ch==','){row.push(c);c=''}else if(ch=='\n'){row.push(c);r.push(row);row=[];c=''}else if(ch!='\r')c+=ch}if(c||row.length){row.push(c);r.push(row)}return r}
