@@ -289,7 +289,9 @@ function pvCard(q){const V=window._PV,k=V.keys[q.id]||{},pg=q.tipe==='pilgan',L=
   :'<small>Soal skala: poin tetap (tidak ada kunci)</small>';
  return`<div class="card" style="margin-top:12px"><h3>No. ${q.no} · ${esc(q.sub||q.grup||'')} · ${q.tipe}</h3><div class="pad"><div class="qt">${stem(q.teks)}</div>
  <div class="ol ${q.tipe==='skala'?'sk':optGrid(q)?'og':''}" id="op_${q.id}" style="margin-top:10px">${L.map(c=>`<div class="op${pg&&c===k.kunci?' ok':''}" data-c="${c}"><i>${c}</i><span>${rich(q.opsi[c])}</span></div>`).join('')}</div>
- <div class="row" style="margin-top:12px;align-items:center">${ctrl}<small id="ks_${q.id}"></small></div></div></div>`}
+ <div class="row" style="margin-top:12px;align-items:center">${ctrl}<small id="ks_${q.id}"></small></div>
+ <label style="margin-top:12px">${q.tipe==='skala'?'Keterangan':'Pembahasan'}:</label><textarea id="kb_${q.id}" rows="3" style="width:100%;padding:10px 12px;border:1px solid #cfd3dc;border-radius:6px;font:inherit;resize:vertical" placeholder="Tulis pembahasan soal ini…">${esc(k.pembahasan||'')}</textarea>
+ <div class="row" style="margin-top:6px;align-items:center"><button class="sm" onclick="pvSavePb('${q.id}')">Simpan Pembahasan</button><small id="pb_${q.id}"></small></div></div></div>`}
 function pvRender(){const V=window._PV,d=$('#pvm');if(!d)return;const n=Math.max(1,Math.ceil(V.qs.length/V.size)),sl=V.qs.slice(V.page*V.size,V.page*V.size+V.size);
  d.innerHTML=`<div><div class="row" style="justify-content:space-between"><h3 style="margin:0;color:var(--nv)">Pratinjau &amp; Kunci Jawaban (${V.qs.length} soal)</h3><button class="s" onclick="$('#pvm').remove()">Tutup</button></div>
  ${V.noKey?'<div class="err">Kunci jawaban tidak dapat dibaca/diubah. Jalankan migrasi_edit_kunci.sql di Supabase.</div>':''}
@@ -307,6 +309,12 @@ async function pvSave(id){const V=window._PV,q=V.qs.find(x=>x.id===id),k=V.keys[
  if(error||!(data&&data.length))return fail('Gagal: '+(error?error.message:'tidak ada izin mengubah. Jalankan migrasi_edit_kunci.sql'));
  Object.assign(k,upd);st.style.color='var(--ok)';st.textContent='✔ Tersimpan';
  if(pg)document.querySelectorAll('#op_'+id+' .op').forEach(e=>e.classList.toggle('ok',e.dataset.c===upd.kunci))}
+
+async function pvSavePb(id){const V=window._PV,k=V.keys[id]||(V.keys[id]={}),st=document.getElementById('pb_'+id),ta=document.getElementById('kb_'+id),val=ta.value;
+ st.style.color='var(--mu)';st.textContent='Menyimpan…';
+ const{data,error}=await sb.from('question_keys').update({pembahasan:val}).eq('question_id',id).select();
+ if(error||!(data&&data.length)){st.style.color='var(--rd)';st.textContent='Gagal: '+(error?error.message:'tidak ada izin mengubah. Jalankan migrasi_edit_kunci.sql');return}
+ k.pembahasan=val;st.style.color='var(--ok)';st.textContent='✔ Tersimpan'}
 
 /* ---- parsing file soal ---- */
 function parseCSV(t){const r=[];let row=[],c='',q=false;for(let i=0;i<t.length;i++){const ch=t[i];if(q){if(ch=='"'){if(t[i+1]=='"'){c+='"';i++}else q=false}else c+=ch}else if(ch=='"')q=true;else if(ch==','){row.push(c);c=''}else if(ch=='\n'){row.push(c);r.push(row);row=[];c=''}else if(ch!='\r')c+=ch}if(c||row.length){row.push(c);r.push(row)}return r}
