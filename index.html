@@ -90,6 +90,12 @@ const toast=m=>{const e=document.createElement('div');e.className='toast';e.text
 const fmt=ms=>{const t=Math.max(0,Math.ceil(ms/1000));return[Math.floor(t/3600),Math.floor(t/60)%60,t%60].map(n=>String(n).padStart(2,'0')).join(':')};
 const fdate=d=>d?new Date(d).toLocaleString('id-ID',{dateStyle:'medium',timeStyle:'short'}):'-';
 const pct=(a,b)=>b?Math.round(a/b*100):0;
+const toISO=v=>v?new Date(v).toISOString():null;
+const toLocal=d=>{if(!d)return'';const x=new Date(d),p=n=>String(n).padStart(2,'0');return`${x.getFullYear()}-${p(x.getMonth()+1)}-${p(x.getDate())}T${p(x.getHours())}:${p(x.getMinutes())}`};
+function jadwal(p){const n=Date.now(),a=p.sesi_mulai?new Date(p.sesi_mulai).getTime():null,b=p.sesi_selesai?new Date(p.sesi_selesai).getTime():null;
+ const st=a&&n<a?'soon':(b&&n>=b?'end':'open');
+ const txt=(a||b)?`${a?'Mulai '+fdate(p.sesi_mulai):''}${a&&b?' · ':''}${b?'Ditutup '+fdate(p.sesi_selesai):''}`:'Tanpa batas jadwal';
+ return{st,a,b,txt}}
 if(SUPABASE_URL.startsWith('GANTI')){R.innerHTML='<div class="wrap"><div class="card pad"><h3 style="margin:-16px -18px 14px">Konfigurasi belum diisi</h3>Buka <b>index.html</b>, isi <code>SUPABASE_URL</code> dan <code>SUPABASE_KEY</code> di bagian atas &lt;script&gt;.</div></div>';throw 0}
 let sb;
 const loadJS=u=>new Promise(r=>{const e=document.createElement('script');e.src=u;e.onload=()=>r(true);e.onerror=()=>r(false);document.head.appendChild(e)});
@@ -121,7 +127,10 @@ async function boot(){try{
  U=session.user;
  const{data,error}=await sb.from('profiles').select('*').eq('id',U.id).single();
  if(error)throw error;P=data;
+ if(P.role!=='admin'&&P.status&&P.status!=='approved')return pendingView();
  P?.role==='admin'?adminView():homeView()}catch(e){fail('Tidak dapat terhubung ke Supabase: '+(e.message||e)+'. Pastikan schema.sql sudah dijalankan dan URL/key benar.')}}
+function pendingView(){const rej=P.status==='rejected';
+ R.innerHTML=hdr()+`<div class="wrap auth"><div class="card"><h3>${rej?'Pendaftaran Ditolak':'Menunggu Persetujuan Admin'}</h3><div class="pad"><p>${rej?'Maaf, pendaftaran akun Anda tidak disetujui. Silakan hubungi admin penyelenggara ujian.':'Halo <b>'+esc(P.nama)+'</b>, pendaftaran Anda sudah kami terima. Akun akan aktif setelah disetujui admin. Silakan cek kembali beberapa saat lagi.'}</p><div class="row"><button onclick="boot()">Cek Status</button><button class="s" onclick="logout()">Keluar</button></div></div></div></div>`}
 function authView(tab='in',msg=''){
  R.innerHTML=hdr()+`<div class="wrap auth"><div class="card"><h3>Portal Peserta Ujian Online</h3><div class="pad">
  <div class="tabs"><button class="${tab==='in'?'on':''}" onclick="authView('in')">Masuk</button><button class="${tab==='up'?'on':''}" onclick="authView('up')">Daftar Peserta Baru</button></div>
@@ -134,7 +143,7 @@ async function doAuth(tab){
  if(!email||!password||(tab==='up'&&!nama))return $('#er').textContent='Semua kolom wajib diisi.';
  if(tab==='up'){const{data,error}=await sb.auth.signUp({email,password,options:{data:{nama:nama.toUpperCase()}}});
   if(error)return $('#er').textContent=error.message;
-  if(!data.session)return authView('in','✔ Pendaftaran berhasil. Cek email untuk konfirmasi, lalu masuk.');return boot()}
+  if(!data.session)return authView('in','✔ Pendaftaran berhasil. Cek email untuk konfirmasi, lalu masuk. Setelah itu akun Anda menunggu persetujuan admin.');return boot()}
  const{error}=await sb.auth.signInWithPassword({email,password});
  if(error)return $('#er').textContent=error.message.includes('Invalid')?'Email atau password salah.':error.message;boot()}
 async function logout(){await sb.auth.signOut();clearInterval(tick);boot()}
@@ -143,12 +152,17 @@ async function logout(){await sb.auth.signOut();clearInterval(tick);boot()}
 async function homeView(){
  R.innerHTML=hdr()+'<div class="wrap">Memuat…</div>';
  const[{data:pk},{data:at}]=await Promise.all([sb.from('packages').select('*').eq('aktif',true).order('created_at',{ascending:false}),sb.from('attempts').select('*').eq('user_id',U.id)]);
- const rows=(pk||[]).map(p=>{const a=(at||[]).find(x=>x.package_id===p.id);let st,btn;
+ const rows=(pk||[]).map(p=>{const a=(at||[]).find(x=>x.package_id===p.id),j=jadwal(p);let st,btn;
   if(a?.finished_at){st='<span class="badge g">Selesai</span>';btn=`<button onclick="showHasil('${a.id}')">Lihat Hasil</button>`}
   else if(a){st='<span class="badge">Sedang berjalan</span>';btn=`<button onclick="openExam('${p.id}')">Lanjutkan</button>`}
-  else{st='<span class="badge r">Belum dikerjakan</span>';btn=`<button onclick="if(confirm('Waktu ${p.durasi_menit} menit akan langsung berjalan. Mulai sekarang?'))openExam('${p.id}')">Mulai Ujian</button>`}
-  return`<div class="pk"><div><b>${esc(p.nama)}</b><br><small>${esc(p.sesi||'')} · ${p.durasi_menit} menit</small> ${st}</div>${btn}</div>`}).join('');
- R.innerHTML=hdr()+`<div class="wrap"><h2 style="color:var(--nv)">Halo, ${esc(P.nama)}</h2><div class="card"><h3>Paket Ujian Tersedia</h3>${rows||'<div class="pad">Belum ada paket ujian yang dibuka oleh admin.</div>'}</div></div>`}
+  else if(j.st==='soon'){st='<span class="badge">Belum dimulai</span>';btn=`<button disabled>Mulai ${esc(fdate(p.sesi_mulai))}</button>`}
+  else if(j.st==='end'){st='<span class="badge r">Sesi berakhir</span>';btn='<button disabled>Sesi Ditutup</button>'}
+  else{const eff=j.b?Math.max(1,Math.min(p.durasi_menit,Math.floor((j.b-Date.now())/60000))):p.durasi_menit;
+   st='<span class="badge r">Belum dikerjakan</span>';btn=`<button onclick="if(confirm('Waktu ${eff} menit akan langsung berjalan${j.b&&eff<p.durasi_menit?' (dibatasi batas akhir sesi)':''}. Mulai sekarang?'))openExam('${p.id}')">Mulai Ujian</button>`}
+  return`<div class="pk"><div><b>${esc(p.nama)}</b><br><small>${esc(p.sesi||'')}${p.sesi?' · ':''}${p.durasi_menit} menit<br>🗓 ${esc(j.txt)}</small> ${st}</div>${btn}</div>`}).join('');
+ clearTimeout(window._hv);const nx=(pk||[]).flatMap(p=>[p.sesi_mulai,p.sesi_selesai]).map(x=>x?new Date(x).getTime()-Date.now():0).filter(x=>x>0);
+ if(nx.length)window._hv=setTimeout(()=>{if($('#hv'))homeView()},Math.min(Math.min(...nx)+800,2147000000));
+ R.innerHTML=hdr()+`<div class="wrap" id="hv"><h2 style="color:var(--nv)">Halo, ${esc(P.nama)}</h2><div class="card"><h3>Paket Ujian Tersedia</h3>${rows||'<div class="pad">Belum ada paket ujian yang dibuka oleh admin.</div>'}</div></div>`}
 
 /* ================= UJIAN ================= */
 async function openExam(pid){
@@ -214,17 +228,32 @@ async function showHasil(id){const{data:a}=await sb.from('attempts').select('*,p
 let AT='paket',IMP=null;
 function adminView(t){if(t)AT=t;
  R.innerHTML=hdr('Panel Admin')+`<div class="wrap"><div class="tabs">${[['paket','📦 Paket Soal'],['hasil','📊 Hasil Peserta'],['peserta','👥 Peserta']].map(([k,v])=>`<button class="${AT===k?'on':''}" onclick="adminView('${k}')">${v}</button>`).join('')}</div><div id="ab">Memuat…</div></div>`;
- ({paket:tabPaket,hasil:tabHasil,peserta:tabPeserta})[AT]()}
+ ({paket:tabPaket,hasil:tabHasil,peserta:tabPeserta})[AT]();pendingBadge()}
 const siteUrl=()=>location.href.split('#')[0].split('?')[0].replace(/index\.html$/,'');
 async function tabPaket(){
- const{data}=await sb.from('packages').select('*,questions(count)').order('created_at',{ascending:false});
+ const{data}=await sb.from('packages').select('*,questions(count)').order('created_at',{ascending:false});window._PK=data||[];
  $('#ab').innerHTML=`<div class="card"><h3>Upload Paket Soal Baru</h3><div class="pad">
-  <div class="grid3"><div><label>Nama Paket</label><input id="pn" placeholder="Latihan Profiling ASN Paket 1"></div><div><label>Nama Sesi (opsional)</label><input id="ps"></div><div><label>Durasi (menit)</label><input id="pd" type="number" value="150"></div></div>
-  <label>File soal (.json atau .csv)</label><input id="pf" type="file" accept=".json,.csv" onchange="readFile(this)">
+  <div class="grid3"><div><label>Nama Paket</label><input id="pn" placeholder="Latihan Profiling ASN Paket 1"></div><div><label>Nama Sesi (opsional)</label><input id="ps" placeholder="mis. Sesi 1 - Pagi"></div><div><label>Durasi (menit)</label><input id="pd" type="number" value="150"></div></div>
+  <div class="grid3"><div><label>Mulai Ujian (opsional)</label><input id="pm" type="datetime-local"></div><div><label>Batas Akhir Ujian (opsional)</label><input id="pb" type="datetime-local"></div><div><label>&nbsp;</label><small style="color:var(--mu)">Peserta hanya bisa mulai di antara dua waktu ini. Bila mulai terlambat, waktu pengerjaan otomatis dipotong sampai batas akhir. Kosongkan = tanpa batas jadwal.</small></div></div>
+  <label>File soal (.docx, .json, atau .csv)</label><input id="pf" type="file" accept=".docx,.json,.csv" onchange="readFile(this)">
   <div class="err" id="pe"></div><div class="row"><button id="pu" onclick="uploadPaket()" disabled>⬆ Upload Paket</button><button class="s" onclick="tplCSV()">Unduh template CSV</button></div>
-  <small style="color:var(--mu)">Format JSON: array berisi {no, grup, sub, tipe (pilgan/skala/sjt), dim, soal, opsi:{A:..}, kunci, poin:{A:1,..}, pembahasan}. Gambar di soal: tulis <code>[[img:https://…]]</code> atau data base64 (otomatis diunggah ke Storage). Tabel: baris <code>Kolom1 | Kolom2 | Kolom3</code>.</small></div></div>
-  <div class="card" style="margin-top:16px"><h3>Daftar Paket</h3>${(data||[]).map(p=>`<div class="pk"><div><b>${esc(p.nama)}</b> <span class="badge ${p.aktif?'g':'r'}">${p.aktif?'Dibuka':'Ditutup'}</span><br><small>${esc(p.sesi||'')} · ${p.durasi_menit} menit · ${p.questions?.[0]?.count||0} soal</small></div>
-  <div class="row"><button class="sm" onclick="togglePk('${p.id}',${!p.aktif})">${p.aktif?'Tutup':'Buka'} Paket</button><button class="sm s" onclick="previewPk('${p.id}')">Pratinjau</button><button class="sm s" onclick="sharePk()">Bagikan Link</button><button class="sm d" onclick="delPk('${p.id}')">Hapus</button></div></div>`).join('')||'<div class="pad">Belum ada paket.</div>'}</div>`}
+  <small style="color:var(--mu)"><b>Format Word (.docx):</b> judul <code>BAGIAN n: ...</code> dan <code>Subtes n: ...</code>, soal <code>1. teks</code>, opsi <code>A. teks</code>, kunci <code>Jawaban: B — Pembahasan: ...</code> (SJT: <code>Jawaban Terbaik: A — Poin: A=4, B=3, ...</code>), gambar langsung di dokumen, tabel skala Tripatha/Talent DNA, tabel hitung cepat <code>51. A: -26 │ B: -21 [B]</code>. Format JSON: array berisi {no, grup, sub, tipe (pilgan/skala/sjt), dim, soal, opsi:{A:..}, kunci, poin:{A:1,..}, pembahasan}. Gambar di soal: tulis <code>[[img:https://…]]</code> atau data base64 (otomatis diunggah ke Storage). Tabel: baris <code>Kolom1 | Kolom2 | Kolom3</code>.</small></div></div>
+  <div class="card" style="margin-top:16px"><h3>Daftar Paket</h3>${(data||[]).map(p=>`<div class="pk"><div><b>${esc(p.nama)}</b> <span class="badge ${p.aktif?'g':'r'}">${p.aktif?'Dibuka':'Ditutup'}</span>${(()=>{const j=jadwal(p);return j.a||j.b?` <span class="badge ${j.st==='open'?'g':j.st==='end'?'r':''}">${j.st==='open'?'Jadwal berlangsung':j.st==='end'?'Jadwal berakhir':'Belum mulai'}</span>`:''})()}<br><small>${esc(p.sesi||'')}${p.sesi?' · ':''}${p.durasi_menit} menit · ${p.questions?.[0]?.count||0} soal<br>🗓 ${esc(jadwal(p).txt)}</small></div>
+  <div class="row"><button class="sm s" onclick="editJadwal('${p.id}')">Atur Jadwal</button><button class="sm" onclick="togglePk('${p.id}',${!p.aktif})">${p.aktif?'Tutup':'Buka'} Paket</button><button class="sm s" onclick="previewPk('${p.id}')">Pratinjau</button><button class="sm s" onclick="sharePk()">Bagikan Link</button><button class="sm d" onclick="delPk('${p.id}')">Hapus</button></div></div>`).join('')||'<div class="pad">Belum ada paket.</div>'}</div>`}
+function editJadwal(id){const p=(window._PK||[]).find(x=>x.id===id);if(!p)return;
+ const d=document.createElement('div');d.className='modal';d.onclick=e=>{if(e.target===d)d.remove()};
+ d.innerHTML=`<div style="max-width:520px;align-self:center"><h3 style="margin-top:0;color:var(--nv)">Atur Jadwal - ${esc(p.nama)}</h3>
+ <label>Nama Sesi</label><input id="jn" value="${esc(p.sesi||'')}">
+ <label>Durasi pengerjaan (menit)</label><input id="jd" type="number" value="${p.durasi_menit}">
+ <label>Mulai Ujian</label><input id="jm" type="datetime-local" value="${toLocal(p.sesi_mulai)}">
+ <label>Batas Akhir Ujian</label><input id="jb" type="datetime-local" value="${toLocal(p.sesi_selesai)}">
+ <small style="color:var(--mu)">Kosongkan waktu mulai/batas akhir bila tidak dibatasi. Peserta yang sudah mulai tetap berhenti otomatis saat batas akhir tercapai.</small>
+ <div class="err" id="je"></div><div class="row" style="margin-top:12px"><button onclick="saveJadwal('${id}')">Simpan</button><button class="s" onclick="this.closest('.modal').remove()">Batal</button></div></div>`;document.body.appendChild(d)}
+async function saveJadwal(id){const m=$('#jm').value,b=$('#jb').value,dur=+$('#jd').value;
+ if(!dur||dur<1)return $('#je').textContent='Durasi tidak valid.';
+ if(m&&b&&new Date(b)<=new Date(m))return $('#je').textContent='Batas akhir harus setelah waktu mulai.';
+ const{error}=await sb.from('packages').update({sesi:$('#jn').value.trim()||null,durasi_menit:dur,sesi_mulai:toISO(m),sesi_selesai:toISO(b)}).eq('id',id);
+ if(error)return $('#je').textContent=error.message;$('#je').closest('.modal').remove();toast('Jadwal disimpan');tabPaket()}
 async function togglePk(id,v){await sb.from('packages').update({aktif:v}).eq('id',id);tabPaket()}
 async function delPk(id){if(!confirm('Hapus paket beserta semua soal dan hasil pesertanya?'))return;const{error}=await sb.from('packages').delete().eq('id',id);if(error)toast(error.message);tabPaket()}
 function sharePk(){const u=siteUrl(),m=`Silakan daftar dan kerjakan ujian online di: ${u}`;
@@ -248,13 +277,101 @@ function normalize(arr){if(!Array.isArray(arr))throw'File harus berisi daftar so
   if(!String(q.teks).trim())throw e+'teks soal kosong';if(Object.keys(q.opsi).length<2)throw e+'minimal 2 opsi';
   if(q.tipe==='pilgan'&&!q.opsi[q.kunci])throw e+'kunci "'+q.kunci+'" tidak ada di opsi';
   if(q.tipe!=='pilgan'&&!q.poin)throw e+'tipe '+q.tipe+' butuh "poin"';return q})}
-function readFile(inp){const f=inp.files[0];IMP=null;$('#pu').disabled=true;if(!f)return;const fr=new FileReader();
- fr.onload=()=>{try{IMP=normalize(f.name.endsWith('.csv')?fromCSV(fr.result):JSON.parse(fr.result));const c={};IMP.forEach(q=>c[q.tipe]=(c[q.tipe]||0)+1);
-  $('#pe').className='err okm';$('#pe').textContent=`✔ ${IMP.length} soal terbaca (${Object.entries(c).map(([k,v])=>k+': '+v).join(', ')}). Siap diupload.`;$('#pu').disabled=false;if(!$('#pn').value)$('#pn').value=f.name.replace(/\.\w+$/,'')}
-  catch(e){$('#pe').className='err';$('#pe').textContent='❌ '+(e.message||e)}};fr.readAsText(f)}
+/* ---- pembaca file Word (.docx) ---- */
+/* ==DOCX-START== */
+const NS_W='http://schemas.openxmlformats.org/wordprocessingml/2006/main',NS_A='http://schemas.openxmlformats.org/drawingml/2006/main',NS_R='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+async function needZip(){if(typeof JSZip!=='undefined')return;
+ for(const u of['https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js','https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js','https://unpkg.com/jszip@3.10.1/dist/jszip.min.js']){await loadJS(u);if(typeof JSZip!=='undefined')return}
+ throw'Pustaka pembaca Word (JSZip) gagal dimuat dari internet. Periksa koneksi lalu coba lagi.'}
+function docxBlocks(docXml,media){
+ const dom=new DOMParser().parseFromString(docXml,'application/xml'),body=dom.getElementsByTagNameNS(NS_W,'body')[0];
+ if(!body)throw'File Word tidak valid (isi dokumen tidak ditemukan).';
+ const isW=(n,l)=>n.nodeType===1&&n.namespaceURI===NS_W&&n.localName===l;
+ const para=p=>{let t='';const im=[];
+  (function w(n){for(const c of n.childNodes){if(c.nodeType!==1)continue;
+   if(c.namespaceURI===NS_W){const l=c.localName;if(l==='pPr'||l==='instrText'||l==='delText')continue;
+    if(l==='t'){t+=c.textContent;continue}if(l==='tab'){t+=' ';continue}if(l==='br'||l==='cr'){t+='\n';continue}}
+   else if(c.namespaceURI===NS_A&&c.localName==='blip'){const id=c.getAttributeNS(NS_R,'embed');if(id&&media[id]&&!im.includes(media[id]))im.push(media[id]);continue}
+   w(c)}})(p);return{k:'p',t,imgs:im}};
+ const tbl=t=>{const rows=[];for(const tr of t.childNodes){if(!isW(tr,'tr'))continue;const cells=[];
+  for(const tc of tr.childNodes){if(!isW(tc,'tc'))continue;cells.push([...tc.childNodes].filter(n=>isW(n,'p')).map(p=>para(p).t).join('\n'))}rows.push(cells)}return{k:'t',rows}};
+ const out=[];(function walk(n){for(const c of n.childNodes){if(isW(c,'p'))out.push(para(c));else if(isW(c,'tbl'))out.push(tbl(c));else if(isW(c,'sdt')||isW(c,'sdtContent'))walk(c)}})(body);
+ return out}
+function docxToQuestions(B){
+ const out=[],cl=s=>String(s||'').replace(/[ \t\u00a0]+/g,' ').replace(/ ?\n ?/g,'\n').trim();
+ const GR=[[/POTENSI/i,'Potensi'],[/MANAJERIAL|MANSOSKUL/i,'Mansoskul'],[/LITERASI/i,'Literasi Digital'],[/TRIPATHA|PREFERENSI KARIER/i,'Tripatha'],[/TALENT/i,'Talent DNA']];
+ const hd=h=>h?`[${String(h).slice(0,127)}]\n`:'';
+ let grup='Soal',sub='',cur=null,kasus=null;
+ const fin=c=>{
+  let dim=null,txt=c.t;const m=txt.match(/^\[([^\]\n]+)\]\s*([\s\S]*)$/);if(m){dim=m[1].trim();txt=m[2]}
+  if(!c.kunci)throw`Soal No. ${c.no}: baris "Jawaban: X — Pembahasan: ..." tidak ditemukan.`;
+  let opsi=c.opsi;if(Object.keys(opsi).length<2&&c.imgs.length)opsi=Object.fromEntries('ABCDE'.split('').map(l=>[l,'Gambar '+l]));
+  if(Object.keys(opsi).length<2)throw`Soal No. ${c.no}: opsi jawaban (A., B., ...) tidak ditemukan.`;
+  if(!opsi[c.kunci])throw`Soal No. ${c.no}: kunci ${c.kunci} tidak ada di opsi.`;
+  const body=kasus?kasus.text+'\n\nPernyataan: '+txt:txt;
+  out.push({no:c.no,grup:c.grup,sub:c.sub,tipe:c.poin?'sjt':'pilgan',dim,soal:hd(kasus?kasus.title:dim)+body+c.imgs.map(u=>'\n[[img:'+u+']]').join(''),opsi,kunci:c.poin?null:c.kunci,poin:c.poin,pembahasan:c.pemb})};
+ const flush=()=>{if(cur){const c=cur;cur=null;fin(c)}};
+ for(const b of B){
+  if(b.k==='t'){const R=b.rows;if(!R.length)continue;
+   if(R.length===1&&R[0].length===1){const t=cl(R[0][0]);
+    const bm=t.match(/^BAGIAN\s*\d+\s*[:：]\s*([^(\n]*)/i);
+    if(bm){flush();kasus=null;sub='';const nm=bm[1].trim();grup=(GR.find(([re])=>re.test(nm))||[0,nm.toLowerCase().replace(/(^|\s)\S/g,x=>x.toUpperCase())])[1];continue}
+    if(kasus&&kasus.wait){kasus.text=t;kasus.wait=false;continue}
+    if(cur&&!cur.done)cur.t+='\n'+t;continue}
+   let hit=0;
+   for(const row of R)for(const cell of row){const m=cl(cell).match(/^(\d+)\.\s*A\s*:\s*(.+?)\s*[│|¦]\s*B\s*:\s*(.+?)\s*\[([AB])\]$/);
+    if(m){if(!hit)flush();hit++;out.push({no:+m[1],grup,sub,tipe:'pilgan',dim:null,soal:'Manakah nilai yang lebih besar?',opsi:{A:m[2],B:m[3]},kunci:m[4],poin:null,pembahasan:''})}}
+   if(hit)continue;
+   const h=R[0].map(cl);
+   if(/^no$/i.test(h[0])&&h.length>=6&&/dimensi/i.test(h[h.length-1])){
+    const n=h.length-3,lab=n===4?['Sangat Tidak Setuju','Tidak Setuju','Setuju','Sangat Setuju']:n===7?['Sangat Tidak Setuju','','','Netral','','','Sangat Setuju']:Array.from({length:n},(_,i)=>String(i+1));
+    const L='ABCDEFGHIJ'.slice(0,n).split(''),opsi={},poin={};L.forEach((l,i)=>{opsi[l]=lab[i];poin[l]=i+1});flush();
+    for(const r of R.slice(1)){const no=parseInt(cl(r[0]),10);if(!no)continue;
+     out.push({no,grup,sub,tipe:'skala',dim:cl(r[r.length-1])||null,soal:hd(sub||grup)+cl(r[1]),opsi:{...opsi},kunci:null,poin:{...poin},pembahasan:''})}
+    continue}
+   if(cur&&!cur.done)cur.t+='\n'+R.map(r=>r.map(cl).join(' | ')).join('\n');
+   continue}
+  const t=cl(b.t);
+  if(!t){if(b.imgs.length&&cur)cur.imgs.push(...b.imgs);continue}
+  let m=t.match(/^Subtes\s*\d+\s*[:：]\s*(.+)$/i);
+  if(m){flush();kasus=null;sub=m[1].replace(/\s*\(\s*\d+\s*soal[^)]*\)\s*$/i,'').trim();continue}
+  if(/^Kasus\s*\d+\s*[:：]/i.test(t)){flush();kasus={title:t,text:'',wait:true};continue}
+  m=t.match(/^Jawaban(?:\s+Terbaik)?\s*[:：]\s*([A-G])\b\s*[—–-]*\s*([\s\S]*)$/i);
+  if(m&&cur&&!cur.done){cur.kunci=m[1].toUpperCase();let r=m[2];
+   const pm=r.match(/^Poin\s*[:：]\s*([^—–]+?)\s*(?:[—–]\s*([\s\S]*))?$/i);
+   if(pm){const p={};for(const x of pm[1].matchAll(/([A-G])\s*=\s*(\d+(?:[.,]\d+)?)/gi))p[x[1].toUpperCase()]=+x[2].replace(',','.');if(Object.keys(p).length)cur.poin=p;r=pm[2]||''}
+   cur.pemb=r.replace(/^Pembahasan\s*[:：]\s*/i,'').trim();cur.done=true;if(b.imgs.length)cur.imgs.push(...b.imgs);continue}
+  m=t.match(/^(\d{1,4})\.\s+([\s\S]+)$/);
+  if(m&&(!cur||cur.done||(+m[1]===cur.no+1&&Object.keys(cur.opsi).length))){flush();cur={no:+m[1],grup,sub,t:m[2],opsi:{},imgs:[...b.imgs],kunci:null,poin:null,pemb:'',done:false};continue}
+  if(cur&&!cur.done&&/^[A-G]\.\s/.test(t)){let last=null;
+   for(const pt of t.split(/\s+\|\s+(?=[A-G]\.\s)/)){const mm=pt.match(/^([A-G])\.\s*([\s\S]*)$/);if(mm){last=mm[1];cur.opsi[last]=mm[2].trim()}}
+   if(last&&b.imgs.length)cur.opsi[last]+=b.imgs.map(u=>'\n[[img:'+u+']]').join('');continue}
+  if(cur&&!cur.done){cur.t+='\n'+t;if(b.imgs.length)cur.imgs.push(...b.imgs)}
+ }
+ flush();
+ if(!out.length)throw'Tidak ada soal yang dikenali di file Word. Pastikan soal berformat "1. teks soal", opsi "A. teks", dan baris "Jawaban: B — Pembahasan: ...".';
+ const seen=new Set();for(const q of out){if(seen.has(q.no))throw'Nomor soal ganda terdeteksi: '+q.no+'. Periksa penomoran di file Word.';seen.add(q.no)}
+ return out.sort((a,b)=>a.no-b.no)}
+async function docxToList(buf){await needZip();const z=await JSZip.loadAsync(buf),df=z.file('word/document.xml');
+ if(!df)throw'Bukan file .docx yang valid (word/document.xml tidak ditemukan).';
+ const docXml=await df.async('string'),rf=z.file('word/_rels/document.xml.rels'),rels=rf?await rf.async('string'):'<r/>',media={};
+ const MIME={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',svg:'image/svg+xml'};
+ for(const r of new DOMParser().parseFromString(rels,'application/xml').getElementsByTagName('Relationship')){
+  const tg=r.getAttribute('Target')||'';if(!/media\//.test(tg))continue;const path=tg.startsWith('/')?tg.slice(1):'word/'+tg,f=z.file(path),mime=MIME[(path.split('.').pop()||'').toLowerCase()];
+  if(f&&mime)media[r.getAttribute('Id')]=`data:${mime};base64,`+await f.async('base64')}
+ return docxToQuestions(docxBlocks(docXml,media))}
+/* ==DOCX-END== */
+function readFile(inp){const f=inp.files[0];IMP=null;$('#pu').disabled=true;if(!f)return;
+ const ok=(list,word)=>{IMP=normalize(list);const c={},g={};IMP.forEach(q=>{c[q.tipe]=(c[q.tipe]||0)+1;g[q.grup]=(g[q.grup]||0)+1});const im=IMP.filter(q=>/\[\[img:/.test(q.teks)).length;
+  $('#pe').className='err okm';$('#pe').textContent=`✔ ${IMP.length} soal terbaca (${Object.entries(c).map(([k,v])=>k+': '+v).join(', ')}).${word?' Bagian: '+Object.entries(g).map(([k,v])=>k+' '+v).join(', ')+(im?'; '+im+' soal bergambar':'')+'.':''} Siap diupload.`;
+  $('#pu').disabled=false;if(!$('#pn').value)$('#pn').value=f.name.replace(/\.\w+$/,'')};
+ const bad=e=>{IMP=null;$('#pu').disabled=true;$('#pe').className='err';$('#pe').textContent='❌ '+(e.message||e)};
+ if(/\.docx$/i.test(f.name)){$('#pe').className='err okm';$('#pe').textContent='Membaca file Word…';f.arrayBuffer().then(docxToList).then(l=>ok(l,true)).catch(bad);return}
+ const fr=new FileReader();fr.onload=()=>{try{ok(f.name.endsWith('.csv')?fromCSV(fr.result):JSON.parse(fr.result))}catch(e){bad(e)}};fr.readAsText(f)}
 async function uploadPaket(){const nama=$('#pn').value.trim();if(!nama||!IMP)return $('#pe').textContent='Isi nama paket dan pilih file.';
+ const jm=$('#pm').value,jb=$('#pb').value;if(jm&&jb&&new Date(jb)<=new Date(jm)){$('#pe').className='err';return $('#pe').textContent='Batas akhir ujian harus setelah waktu mulai.'}
  const btn=$('#pu');btn.disabled=true;const say=m=>{$('#pe').className='err okm';$('#pe').textContent=m};let pid;
- try{say('Membuat paket…');const{data:p,error}=await sb.from('packages').insert({nama,sesi:$('#ps').value.trim()||null,durasi_menit:+$('#pd').value||60,aktif:false}).select().single();if(error)throw error;pid=p.id;
+ try{say('Membuat paket…');const{data:p,error}=await sb.from('packages').insert({nama,sesi:$('#ps').value.trim()||null,durasi_menit:+$('#pd').value||60,sesi_mulai:toISO(jm),sesi_selesai:toISO(jb),aktif:false}).select().single();if(error)throw error;pid=p.id;
   const cache=new Map(),re=/\[\[img:(data:image\/[a-z+.-]+;base64,[A-Za-z0-9+\/=]+)\]\]/g;let imgs=0;
   for(const q of IMP){const ms=[...q.teks.matchAll(re)];for(const m of ms){if(!cache.has(m[1])){say('Mengunggah gambar '+(++imgs)+'…');const blob=await (await fetch(m[1])).blob(),ext=(blob.type.split('/')[1]||'png').replace('+xml','');const path=`${pid}/${crypto.randomUUID()}.${ext}`;
      const{error:e2}=await sb.storage.from('soal').upload(path,blob,{contentType:blob.type});if(e2)throw e2;cache.set(m[1],sb.storage.from('soal').getPublicUrl(path).data.publicUrl)}
@@ -278,6 +395,12 @@ function exportCSV(){const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const r
  _AT.forEach(a=>{const t=a.hasil?.total||{};rows.push([a.profiles?.nama,a.profiles?.email,a.packages?.nama,a.finished_at?'Selesai':'Berjalan',t.dijawab??'',t.skor??'',t.maks??'',t.maks?pct(t.skor,t.maks):'',a.finished_at||''])});
  const l=document.createElement('a');l.href=URL.createObjectURL(new Blob(['\uFEFF'+rows.map(r=>r.map(q).join(',')).join('\n')],{type:'text/csv'}));l.download='hasil-peserta.csv';l.click()}
 async function tabPeserta(){const{data}=await sb.from('profiles').select('*').order('created_at',{ascending:false});
- $('#ab').innerHTML=`<div class="card"><h3>Peserta Terdaftar (${(data||[]).length})</h3><div class="tw"><table><tr><th>Nama</th><th>Email</th><th>Peran</th><th>Terdaftar</th></tr>${(data||[]).map(p=>`<tr><td>${esc(p.nama)}</td><td>${esc(p.email)}</td><td>${p.role}</td><td>${fdate(p.created_at)}</td></tr>`).join('')}</table></div></div>`}
+ const L=(data||[]).slice().sort((a,b)=>(a.status==='pending'?0:1)-(b.status==='pending'?0:1)),np=L.filter(x=>x.status==='pending').length;
+ const bd=x=>x==='pending'?'<span class="badge">Menunggu</span>':x==='rejected'?'<span class="badge r">Ditolak</span>':'<span class="badge g">Disetujui</span>';
+ const bt=p=>p.role==='admin'?'':p.status==='approved'?`<button class="sm d" onclick="setStatus('${p.id}','rejected')">Cabut</button>`:`<button class="sm" onclick="setStatus('${p.id}','approved')">Setujui</button>${p.status==='pending'?`<button class="sm d" onclick="setStatus('${p.id}','rejected')">Tolak</button>`:''}`;
+ $('#ab').innerHTML=`<div class="card"><h3>Peserta Terdaftar (${L.length})</h3><div class="pad row"><small>${np} menunggu persetujuan</small>${np?'<button class="sm" onclick="approveAll()">Setujui Semua yang Menunggu</button>':''}</div><div class="tw"><table><tr><th>Nama</th><th>Email</th><th>Peran</th><th>Status</th><th>Terdaftar</th><th></th></tr>${L.map(p=>`<tr><td>${esc(p.nama)}</td><td>${esc(p.email)}</td><td>${esc(p.role)}</td><td>${bd(p.status)}</td><td>${fdate(p.created_at)}</td><td><div class="row">${bt(p)}</div></td></tr>`).join('')}</table></div></div>`}
+async function setStatus(id,v){const{error}=await sb.from('profiles').update({status:v}).eq('id',id);if(error)return toast(error.message);tabPeserta();pendingBadge()}
+async function approveAll(){if(!confirm('Setujui semua peserta yang sedang menunggu?'))return;const{error}=await sb.from('profiles').update({status:'approved'}).eq('status','pending');if(error)return toast(error.message);tabPeserta();pendingBadge()}
+async function pendingBadge(){const{count}=await sb.from('profiles').select('id',{count:'exact',head:true}).eq('status','pending');const b=document.querySelector('.tabs button:nth-child(3)');if(b&&AT!==undefined)b.textContent='👥 Peserta'+(count?` (${count} baru)`:'')}
 init();
 </script></body></html>
