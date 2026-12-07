@@ -151,20 +151,23 @@ async function logout(){await sb.auth.signOut();clearInterval(tick);boot()}
 /* ================= BERANDA PESERTA ================= */
 async function homeView(){
  R.innerHTML=hdr()+'<div class="wrap">Memuat…</div>';
- const[{data:pk},{data:at}]=await Promise.all([sb.from('packages').select('*').eq('aktif',true).order('created_at',{ascending:false}),sb.from('attempts').select('*').eq('user_id',U.id)]);
+ const[{data:pk},{data:at},{data:rw}]=await Promise.all([sb.from('packages').select('*').eq('aktif',true).order('created_at',{ascending:false}),sb.from('attempts').select('*').eq('user_id',U.id),sb.from('attempt_riwayat').select('package_id').eq('user_id',U.id)]);
  const rows=(pk||[]).map(p=>{const a=(at||[]).find(x=>x.package_id===p.id),j=jadwal(p);let st,btn;
-  if(a?.finished_at){st='<span class="badge g">Selesai</span>';btn=`<button onclick="showHasil('${a.id}')">Lihat Hasil</button>`}
+  if(a?.finished_at){const nb=(rw||[]).filter(x=>x.package_id===p.id).length,can=p.boleh_ulang&&j.st==='open'&&(!p.maks_percobaan||nb+1<p.maks_percobaan);
+   st=`<span class="badge g">Selesai</span>${nb?` <small>percobaan ke-${nb+1}</small>`:''}`;btn=`<div class="row"><button onclick="showHasil('${a.id}')">Lihat Hasil</button>${can?`<button class="s" onclick="ulangUjian('${p.id}')">Ulangi Ujian</button>`:''}</div>`}
   else if(a){st='<span class="badge">Sedang berjalan</span>';btn=`<button onclick="openExam('${p.id}')">Lanjutkan</button>`}
   else if(j.st==='soon'){st='<span class="badge">Belum dimulai</span>';btn=`<button disabled>Mulai ${esc(fdate(p.sesi_mulai))}</button>`}
   else if(j.st==='end'){st='<span class="badge r">Sesi berakhir</span>';btn='<button disabled>Sesi Ditutup</button>'}
   else{const eff=j.b?Math.max(1,Math.min(p.durasi_menit,Math.floor((j.b-Date.now())/60000))):p.durasi_menit;
    st='<span class="badge r">Belum dikerjakan</span>';btn=`<button onclick="if(confirm('Waktu ${eff} menit akan langsung berjalan${j.b&&eff<p.durasi_menit?' (dibatasi batas akhir sesi)':''}. Mulai sekarang?'))openExam('${p.id}')">Mulai Ujian</button>`}
-  return`<div class="pk"><div><b>${esc(p.nama)}</b><br><small>${esc(p.sesi||'')}${p.sesi?' · ':''}${p.durasi_menit} menit<br>🗓 ${esc(j.txt)}</small> ${st}</div>${btn}</div>`}).join('');
+  return`<div class="pk"><div><b>${esc(p.nama)}</b><br><small>${esc(p.sesi||'')}${p.sesi?' · ':''}${p.durasi_menit} menit<br>Jadwal: ${esc(j.txt)}</small> ${st}</div>${btn}</div>`}).join('');
  clearTimeout(window._hv);const nx=(pk||[]).flatMap(p=>[p.sesi_mulai,p.sesi_selesai]).map(x=>x?new Date(x).getTime()-Date.now():0).filter(x=>x>0);
  if(nx.length)window._hv=setTimeout(()=>{if($('#hv'))homeView()},Math.min(Math.min(...nx)+800,2147000000));
  R.innerHTML=hdr()+`<div class="wrap" id="hv"><h2 style="color:var(--nv)">Halo, ${esc(P.nama)}</h2><div class="card"><h3>Paket Ujian Tersedia</h3>${rows||'<div class="pad">Belum ada paket ujian yang dibuka oleh admin.</div>'}</div></div>`}
 
 /* ================= UJIAN ================= */
+async function ulangUjian(pid){if(!confirm('Mulai percobaan baru? Hasil sebelumnya tersimpan sebagai riwayat dan waktu pengerjaan langsung berjalan.'))return;
+ const{error}=await sb.rpc('retake_attempt',{p_package:pid});if(error)return toast(error.message);openExam(pid)}
 async function openExam(pid){
  const{data:a,error}=await sb.rpc('start_attempt',{p_package:pid});if(error)return toast(error.message);
  if(a.finished_at)return showHasil(a.id);
@@ -235,10 +238,11 @@ async function tabPaket(){
  $('#ab').innerHTML=`<div class="card"><h3>Upload Paket Soal Baru</h3><div class="pad">
   <div class="grid3"><div><label>Nama Paket</label><input id="pn" placeholder="Latihan Profiling ASN Paket 1"></div><div><label>Nama Sesi (opsional)</label><input id="ps" placeholder="mis. Sesi 1 - Pagi"></div><div><label>Durasi (menit)</label><input id="pd" type="number" value="150"></div></div>
   <div class="grid3"><div><label>Mulai Ujian (opsional)</label><input id="pm" type="datetime-local"></div><div><label>Batas Akhir Ujian (opsional)</label><input id="pb" type="datetime-local"></div><div><label>&nbsp;</label><small style="color:var(--mu)">Peserta hanya bisa mulai di antara dua waktu ini. Bila mulai terlambat, waktu pengerjaan otomatis dipotong sampai batas akhir. Kosongkan = tanpa batas jadwal.</small></div></div>
+  <div class="row" style="margin-top:12px;align-items:center"><label style="display:flex;gap:8px;align-items:center;color:var(--tx);font-size:13px;margin:0"><input type="checkbox" id="pr" style="width:auto"> Izinkan peserta mengulang ujian</label><input id="px" type="number" min="1" placeholder="Maks. percobaan (kosong = tanpa batas)" style="max-width:320px"></div>
   <label>File soal (.docx, .json, atau .csv)</label><input id="pf" type="file" accept=".docx,.json,.csv" onchange="readFile(this)">
   <div class="err" id="pe"></div><div class="row"><button id="pu" onclick="uploadPaket()" disabled>⬆ Upload Paket</button><button class="s" onclick="tplCSV()">Unduh template CSV</button></div>
   <small style="color:var(--mu)"><b>Format Word (.docx):</b> judul <code>BAGIAN n: ...</code> dan <code>Subtes n: ...</code>, soal <code>1. teks</code>, opsi <code>A. teks</code>, kunci <code>Jawaban: B — Pembahasan: ...</code> (SJT: <code>Jawaban Terbaik: A — Poin: A=4, B=3, ...</code>), gambar langsung di dokumen, tabel skala Tripatha/Talent DNA, tabel hitung cepat <code>51. A: -26 │ B: -21 [B]</code>. Format JSON: array berisi {no, grup, sub, tipe (pilgan/skala/sjt), dim, soal, opsi:{A:..}, kunci, poin:{A:1,..}, pembahasan}. Gambar di soal: tulis <code>[[img:https://…]]</code> atau data base64 (otomatis diunggah ke Storage). Tabel: baris <code>Kolom1 | Kolom2 | Kolom3</code>.</small></div></div>
-  <div class="card" style="margin-top:16px"><h3>Daftar Paket</h3>${(data||[]).map(p=>`<div class="pk"><div><b>${esc(p.nama)}</b> <span class="badge ${p.aktif?'g':'r'}">${p.aktif?'Dibuka':'Ditutup'}</span>${(()=>{const j=jadwal(p);return j.a||j.b?` <span class="badge ${j.st==='open'?'g':j.st==='end'?'r':''}">${j.st==='open'?'Jadwal berlangsung':j.st==='end'?'Jadwal berakhir':'Belum mulai'}</span>`:''})()}<br><small>${esc(p.sesi||'')}${p.sesi?' · ':''}${p.durasi_menit} menit · ${p.questions?.[0]?.count||0} soal<br>🗓 ${esc(jadwal(p).txt)}</small></div>
+  <div class="card" style="margin-top:16px"><h3>Daftar Paket</h3>${(data||[]).map(p=>`<div class="pk"><div><b>${esc(p.nama)}</b> <span class="badge ${p.aktif?'g':'r'}">${p.aktif?'Dibuka':'Ditutup'}</span>${p.boleh_ulang?` <span class="badge">Boleh diulang${p.maks_percobaan?' (maks '+p.maks_percobaan+'x)':''}</span>`:''}${(()=>{const j=jadwal(p);return j.a||j.b?` <span class="badge ${j.st==='open'?'g':j.st==='end'?'r':''}">${j.st==='open'?'Jadwal berlangsung':j.st==='end'?'Jadwal berakhir':'Belum mulai'}</span>`:''})()}<br><small>${esc(p.sesi||'')}${p.sesi?' · ':''}${p.durasi_menit} menit · ${p.questions?.[0]?.count||0} soal<br>Jadwal: ${esc(jadwal(p).txt)}</small></div>
   <div class="row"><button class="sm s" onclick="editJadwal('${p.id}')">Atur Jadwal</button><button class="sm" onclick="togglePk('${p.id}',${!p.aktif})">${p.aktif?'Tutup':'Buka'} Paket</button><button class="sm s" onclick="previewPk('${p.id}')">Pratinjau</button><button class="sm s" onclick="sharePk()">Bagikan Link</button><button class="sm d" onclick="delPk('${p.id}')">Hapus</button></div></div>`).join('')||'<div class="pad">Belum ada paket.</div>'}</div>`}
 function editJadwal(id){const p=(window._PK||[]).find(x=>x.id===id);if(!p)return;
  const d=document.createElement('div');d.className='modal';d.onclick=e=>{if(e.target===d)d.remove()};
@@ -247,12 +251,13 @@ function editJadwal(id){const p=(window._PK||[]).find(x=>x.id===id);if(!p)return
  <label>Durasi pengerjaan (menit)</label><input id="jd" type="number" value="${p.durasi_menit}">
  <label>Mulai Ujian</label><input id="jm" type="datetime-local" value="${toLocal(p.sesi_mulai)}">
  <label>Batas Akhir Ujian</label><input id="jb" type="datetime-local" value="${toLocal(p.sesi_selesai)}">
+ <div class="row" style="margin:12px 0;align-items:center"><label style="display:flex;gap:8px;align-items:center;color:var(--tx);font-size:13px;margin:0"><input type="checkbox" id="jr" style="width:auto" ${p.boleh_ulang?'checked':''}> Izinkan peserta mengulang ujian</label><input id="jx" type="number" min="1" value="${p.maks_percobaan||''}" placeholder="Maks. percobaan (kosong = tanpa batas)" style="max-width:300px"></div>
  <small style="color:var(--mu)">Kosongkan waktu mulai/batas akhir bila tidak dibatasi. Peserta yang sudah mulai tetap berhenti otomatis saat batas akhir tercapai.</small>
  <div class="err" id="je"></div><div class="row" style="margin-top:12px"><button onclick="saveJadwal('${id}')">Simpan</button><button class="s" onclick="this.closest('.modal').remove()">Batal</button></div></div>`;document.body.appendChild(d)}
 async function saveJadwal(id){const m=$('#jm').value,b=$('#jb').value,dur=+$('#jd').value;
  if(!dur||dur<1)return $('#je').textContent='Durasi tidak valid.';
  if(m&&b&&new Date(b)<=new Date(m))return $('#je').textContent='Batas akhir harus setelah waktu mulai.';
- const{error}=await sb.from('packages').update({sesi:$('#jn').value.trim()||null,durasi_menit:dur,sesi_mulai:toISO(m),sesi_selesai:toISO(b)}).eq('id',id);
+ const{error}=await sb.from('packages').update({sesi:$('#jn').value.trim()||null,durasi_menit:dur,sesi_mulai:toISO(m),sesi_selesai:toISO(b),boleh_ulang:$('#jr').checked,maks_percobaan:+$('#jx').value||null}).eq('id',id);
  if(error)return $('#je').textContent=error.message;$('#je').closest('.modal').remove();toast('Jadwal disimpan');tabPaket()}
 async function togglePk(id,v){await sb.from('packages').update({aktif:v}).eq('id',id);tabPaket()}
 async function delPk(id){if(!confirm('Hapus paket beserta semua soal dan hasil pesertanya?'))return;const{error}=await sb.from('packages').delete().eq('id',id);if(error)toast(error.message);tabPaket()}
@@ -371,7 +376,7 @@ function readFile(inp){const f=inp.files[0];IMP=null;$('#pu').disabled=true;if(!
 async function uploadPaket(){const nama=$('#pn').value.trim();if(!nama||!IMP)return $('#pe').textContent='Isi nama paket dan pilih file.';
  const jm=$('#pm').value,jb=$('#pb').value;if(jm&&jb&&new Date(jb)<=new Date(jm)){$('#pe').className='err';return $('#pe').textContent='Batas akhir ujian harus setelah waktu mulai.'}
  const btn=$('#pu');btn.disabled=true;const say=m=>{$('#pe').className='err okm';$('#pe').textContent=m};let pid;
- try{say('Membuat paket…');const{data:p,error}=await sb.from('packages').insert({nama,sesi:$('#ps').value.trim()||null,durasi_menit:+$('#pd').value||60,sesi_mulai:toISO(jm),sesi_selesai:toISO(jb),aktif:false}).select().single();if(error)throw error;pid=p.id;
+ try{say('Membuat paket…');const{data:p,error}=await sb.from('packages').insert({nama,sesi:$('#ps').value.trim()||null,durasi_menit:+$('#pd').value||60,sesi_mulai:toISO(jm),sesi_selesai:toISO(jb),...($('#pr').checked?{boleh_ulang:true,maks_percobaan:+$('#px').value||null}:{}),aktif:false}).select().single();if(error)throw error;pid=p.id;
   const cache=new Map(),re=/\[\[img:(data:image\/[a-z+.-]+;base64,[A-Za-z0-9+\/=]+)\]\]/g;let imgs=0;
   for(const q of IMP){const ms=[...q.teks.matchAll(re)];for(const m of ms){if(!cache.has(m[1])){say('Mengunggah gambar '+(++imgs)+'…');const blob=await (await fetch(m[1])).blob(),ext=(blob.type.split('/')[1]||'png').replace('+xml','');const path=`${pid}/${crypto.randomUUID()}.${ext}`;
      const{error:e2}=await sb.storage.from('soal').upload(path,blob,{contentType:blob.type});if(e2)throw e2;cache.set(m[1],sb.storage.from('soal').getPublicUrl(path).data.publicUrl)}
